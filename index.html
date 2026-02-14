@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Mottu — Auto Exam Rating</title>
+</head>
+<body>
+  <h1 id="mainTitle">Type this once to start:</h1>
+  <div id="typingArea">
+    <p><strong>Type exactly:</strong> <span id="toType">You will write your exam very well</span></p>
+    <input id="box" placeholder="Start typing..." style="width:420px; font-size:18px;">
+    <div id="msg" style="margin-top:10px; font-weight:600; color:#b3007a;"></div>
+  </div>
+
+  <div id="autoArea" style="display:none; margin-top:20px;">
+    <p id="statusMsg"></p>
+  </div>
+
+<script>
+const START_SENTENCE = "You will write your exam very well";
+const TOTAL_EXAMS = 5;
+const DELAY_MS = 10000; // 10 seconds for testing (change to 300000 for 5 minutes)
+
+let currentExam = 1;
+let waitingForRating = false;
+
+// UI elements
+const box = document.getElementById('box');
+const msg = document.getElementById('msg');
+const autoArea = document.getElementById('autoArea');
+const statusMsg = document.getElementById('statusMsg');
+const typingArea = document.getElementById('typingArea');
+
+box.addEventListener('input', async () => {
+  if (box.value === START_SENTENCE && !waitingForRating && currentExam === 1) {
+    msg.innerHTML = "🎉 Perfect Mottu! ALL the best!";
+    // register SW & subscribe
+    await registerAndSubscribe();
+    // start exam 1 flow: after DELAY_MS send notification
+    waitingForRating = true;
+    setTimeout(() => triggerNotification(currentExam), DELAY_MS);
+  }
+});
+
+// Register service worker & subscribe if needed
+async function registerAndSubscribe() {
+  if (!('serviceWorker' in navigator)) return;
+
+  const reg = await navigator.serviceWorker.register('sw.js').catch(err => console.error('SW reg failed', err));
+  await navigator.serviceWorker.ready;
+
+  // try to get existing subscription
+  const existing = await reg.pushManager.getSubscription();
+  if (existing) {
+    console.log('Already subscribed');
+    // send to server just in case server doesn't have it (server dedupes)
+    await fetch('/subscribe', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(existing) }).catch(()=>{});
+    return;
+  }
+
+  // subscribe new
+  const publicVapidKey = 'BBYb31U8vjI9-Z5TZOWmaFAFoyG5EjBCLLIFt341gilkhm05iNBkf6q7NXrIs9A3axMeRCP3WCCb7gBUbmAToDA';
+  const sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(publicVapidKey)
+  });
+  await fetch('/subscribe', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(sub)});
+  console.log('Subscribed and sent to server');
+}
+
+// Trigger server to send push for a specific examId
+async function triggerNotification(examId) {
+  console.log('Requesting server to send notification for exam', examId);
+  await fetch('/sendNotification', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ examId })
+  }).catch(err => console.error(err));
+}
+
+// Listen to messages from service worker when user clicks rating
+navigator.serviceWorker.addEventListener('message', event => {
+  const data = event.data;
+  if (!data || data.type !== 'rating') return;
+
+  // rating received for exam
+  console.log('Rating received message:', data);
+  // mark waiting false and move to next exam
+  waitingForRating = false;
+  showNextExamFlow();
+});
+
+// After rating (when page is notified), move to next exam or finish
+function showNextExamFlow() {
+  if (currentExam >= TOTAL_EXAMS) {
+    // finished
+    typingArea.style.display = 'none';
+    autoArea.style.display = 'block';
+    statusMsg.innerText = "All exams done Mottu! Proud of you ❤️✨";
+    return;
+  }
+
+  // move to next exam (no typing needed)
+  currentExam++;
+  typingArea.style.display = 'none';
+  autoArea.style.display = 'block';
+  statusMsg.innerText = `Exam ${currentExam} starting... (will ask rating after ${DELAY_MS/1000}s)`;
+
+  // send notification for this exam after DELAY_MS
+  waitingForRating = true;
+  setTimeout(() => triggerNotification(currentExam), DELAY_MS);
+}
+
+// helper: urlBase64ToUint8Array
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
+}
+</script>
+</body>
+</html>
